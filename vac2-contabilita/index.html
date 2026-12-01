@@ -103,6 +103,7 @@ select option:checked{background:var(--accent) linear-gradient(0deg,var(--accent
 body.drag .drop,body.drag main{outline:3px dashed var(--accent);outline-offset:4px}
 #impInfo{display:none;background:var(--blue-soft);color:var(--blue);border:1px solid #c9d9ea;border-radius:8px;padding:9px 12px;margin-bottom:14px;font-size:13px}
 
+tr.okrow td,tr.okrow:hover td{background:#dff1e5}
 .atab td,.atab th{padding:5px 8px;font-size:12.5px;white-space:nowrap}.atab td.mute{max-width:260px;overflow:hidden;text-overflow:ellipsis}
 .acq{border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin-bottom:10px}.acq.acqdup{background:#faf9f6;opacity:.85}
 .acqnome b{word-break:break-all}.acqcampi{display:grid;grid-template-columns:1.4fr 1.2fr 1fr 1fr;gap:10px}@media (max-width:640px){.acqcampi{grid-template-columns:1fr 1fr}}
@@ -209,7 +210,7 @@ async function carica(msg){
   document.getElementById('loading').style.display='grid';
   try{
     const [so,ca,doc,pag,an]=await Promise.all([tutto('vac2_soggetti'),tutto('vac2_categorie'),tutto('vac2_documenti'),tutto('vac2_pagamenti'),tutto('vac2_anomalie')]);
-    DATA={soggetti:so,categorie:ca,documenti:doc,pagamenti:pag,anomalie:an.filter(a=>!a.risolta)};reindex();try{const fo=await sb.from('vac2_fornitori_ok').select('soggetto_id');if(!fo.error)verificati=new Set((fo.data||[]).map(x=>+x.soggetto_id))}catch(e){}if(msg&&typeof ARCH!=='undefined'){ARCH.letto=false;ARCH.leggendo=false;CTRL.res=null}caricaQuesiti().then(()=>{if(VISTA==='quesiti')vQuesiti()});
+    DATA={soggetti:so,categorie:ca,documenti:doc,pagamenti:pag,anomalie:an.filter(a=>!a.risolta)};reindex();if(msg&&typeof ARCH!=='undefined'){ARCH.letto=false;ARCH.leggendo=false;CTRL.res=null}caricaQuesiti().then(()=>{if(VISTA==='quesiti')vQuesiti()});
     render();if(msg)toast('Dati aggiornati');
   }catch(e){alert('Errore nel caricamento dei dati: '+(e.message||e))}
   finally{document.getElementById('loading').style.display='none'}
@@ -573,15 +574,25 @@ function vRiep(){
 
 /* ---------- ANOMALIE ---------- */
 function multiCat(){
-  const m={};for(const d of DATA.documenti){if(d.verso!=='uscita'||!d.soggetto_id)continue;(m[d.soggetto_id]=m[d.soggetto_id]||[]).push(d)}
+  const m={};for(const d of DATA.documenti){if(d.verso!=='uscita'||!d.soggetto_id||d.cat_ok)continue;(m[d.soggetto_id]=m[d.soggetto_id]||[]).push(d)}
   return Object.entries(m).filter(([,L])=>new Set(L.map(d=>d.categoria_id)).size>1).map(([sid,L])=>({sid:+sid,L})).sort((a,b)=>S[a.sid].nome.localeCompare(S[b.sid].nome,'it'));
 }
-let verificati=new Set();const aperti=new Set();
-/* fornitori già controllati: salvati nel database, uguali per tutti gli utenti */
-async function fornOk(sid){try{await db(sb.from('vac2_fornitori_ok').upsert({soggetto_id:sid,creato_da:ME.email}),'Segnato come verificato (vale per tutti)');verificati.add(sid)}catch(e){}vAnom()}
+const aperti=new Set(),SELF=new Set();
+/* "Va bene così": vale per le fatture spuntate (o per tutte se nessuna è spuntata); salvato nel database, uguale per tutti */
+function aggMc(sid){const boxes=[...document.querySelectorAll(`.mcSel[data-s="${sid}"]`)];const n=boxes.filter(b=>b.checked).length;
+  boxes.forEach(b=>b.closest('tr').classList.toggle('okrow',b.checked));
+  const all=document.querySelector(`.mcAll[data-s="${sid}"]`),bt=document.querySelector(`.mcOk[data-s="${sid}"]`);
+  if(all){all.checked=n>0&&n===boxes.length;all.indeterminate=n>0&&n<boxes.length}
+  if(bt)bt.textContent=n?`Va bene così (${n} ${n===1?'selezionata':'selezionate'})`:'Va bene così (tutte)'}
+async function mcConferma(sid){
+  const x=multiCat().find(y=>y.sid===sid);if(!x)return;
+  const sel=x.L.filter(d=>SELF.has(d.id));const T=sel.length?sel:x.L;
+  if(!sel.length&&!confirm(`Nessuna fattura spuntata: confermare tutte le ${T.length} fatture di ${S[sid].nome}?`))return;
+  try{await db(sb.from('vac2_documenti').update({cat_ok:true}).in('id',T.map(d=>d.id)),`${T.length} fatture segnate come verificate (vale per tutti)`);T.forEach(d=>{d.cat_ok=true;SELF.delete(d.id)})}catch(e){}
+  vAnom()}
 function vAnom(){
   const byR={};for(const d of DATA.documenti)if(d.riga_origine)byR[d.riga_origine]=byR[d.riga_origine]||d;
-  const MC=multiCat().filter(x=>!verificati.has(x.sid));
+  const MC=multiCat();
   const catOpts=catSorted().filter(c=>['costo_operazione','onere_finanziario','rimborso_capitale','rata_mutuo_da_ripartire'].includes(c.gruppo)).map(c=>({v:String(c.id),l:c.nome}));
   const NC=DATA.categorie.filter(c=>c.nuova&&!c.verificata);const INC=DATA.documenti.filter(d=>d.incoerente&&!d.verificato);
   const catOptsAll=catSorted().map(c=>({v:String(c.id),l:c.nome}));
@@ -594,11 +605,13 @@ function vAnom(){
   ${MC.map(x=>{const cnt={};x.L.forEach(d=>cnt[C[d.categoria_id].nome]=(cnt[C[d.categoria_id].nome]||0)+1);
     return `<details class="mc" ${aperti.has(x.sid)?'open':''} ontoggle="this.open?aperti.add(${x.sid}):aperti.delete(${x.sid})"><summary>
     <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><b style="margin-right:6px">${esc(S[x.sid].nome)}</b>${Object.entries(cnt).map(([n,c])=>`<span class="catchip">${esc(n)} <b>${c}</b></span>`).join('')}</div>
-    <span><span class="small mute">${x.L.length} fatture ▾</span> <button class="small" onclick="event.preventDefault();fornOk(${x.sid})">Va bene così</button></span></summary>
-    <table><tbody>${x.L.sort((a,b)=>(a.data_doc||'').localeCompare(b.data_doc||'')).map(d=>`<tr><td style="width:100px">${dit(d.data_doc)}</td><td class="small">${esc(d.descrizione||'')}${d.numero_doc?' · n° '+esc(d.numero_doc):''}</td><td class="num" style="width:120px">${eur(d.imponibile+d.iva)}</td><td style="width:260px"><div class="catfix" data-id="${d.id}"></div></td></tr>`).join('')}</tbody></table></details>`}).join('')||'<p class="mute">Nessun fornitore da controllare.</p>'}
+    <span style="display:flex;gap:8px;align-items:center"><span class="small mute">${x.L.length} fatture ▾</span><input type="checkbox" class="mcAll" data-s="${x.sid}" title="Seleziona o deseleziona tutte le fatture" style="width:18px;height:18px"><button class="small mcOk" data-s="${x.sid}" onclick="event.preventDefault();mcConferma(${x.sid})">Va bene così (tutte)</button></span></summary>
+    <table><tbody>${x.L.sort((a,b)=>(a.data_doc||'').localeCompare(b.data_doc||'')).map(d=>`<tr class="${SELF.has(d.id)?'okrow':''}"><td style="width:28px"><input type="checkbox" class="mcSel" data-id="${d.id}" data-s="${x.sid}" ${SELF.has(d.id)?'checked':''} style="width:18px;height:18px"></td><td style="width:100px">${dit(d.data_doc)}</td><td class="small">${esc(d.descrizione||'')}${d.numero_doc?' · n° '+esc(d.numero_doc):''}</td><td class="num" style="width:120px">${eur(d.imponibile+d.iva)}</td><td style="width:260px"><div class="catfix" data-id="${d.id}"></div></td></tr>`).join('')}</tbody></table></details>`}).join('')||'<p class="mute">Nessun fornitore da controllare.</p>'}
   </div>
   <div class="card"><h2>Righe del vecchio foglio da verificare (${DATA.anomalie.length})</h2><p class="small mute">Emerse durante l'importazione. Le righe sono state importate comunque, con la scelta indicata; puoi aprire il documento e correggerlo.</p>
   <div class="tblwrap"><table><thead><tr><th>Riga</th><th>Problema</th><th>Documento</th></tr></thead><tbody>${DATA.anomalie.map(a=>{const d=byR[a.riga];return `<tr><td>${a.riga}</td><td>${esc(a.problema)}</td><td>${d?`<a href="#" onclick="dett(${d.id});return false">${esc(S[d.soggetto_id]?.nome||'—')} · ${eur(d.imponibile+d.iva)}</a>`:''}</td></tr>`}).join('')}</tbody></table></div></div>`;
+  document.querySelectorAll('.mcSel').forEach(c=>c.onchange=()=>{const id=+c.dataset.id;c.checked?SELF.add(id):SELF.delete(id);aggMc(+c.dataset.s)});
+  document.querySelectorAll('.mcAll').forEach(c=>{const sid=+c.dataset.s;c.onchange=()=>{document.querySelectorAll(`.mcSel[data-s="${sid}"]`).forEach(b=>{b.checked=c.checked;const id=+b.dataset.id;c.checked?SELF.add(id):SELF.delete(id)});aggMc(sid)};aggMc(sid)});
   document.querySelectorAll('.catfix').forEach(el=>{const d=DATA.documenti.find(x=>x.id===+el.dataset.id);
     dropdown(el,{options:catOpts,value:String(d.categoria_id),search:true,onChange:async v=>{try{await db(sb.from('vac2_documenti').update({categoria_id:+v}).eq('id',d.id),'Categoria aggiornata');d.categoria_id=+v}catch(e){}setTimeout(vAnom,400)}})});
   document.querySelectorAll('.unisci').forEach(el=>{const id=+el.dataset.id;dropdown(el,{options:catOptsAll.filter(o=>+o.v!==id),value:'',search:true,placeholder:'Unisci a…',onChange:v=>uniscCat(id,+v)})});
@@ -609,7 +622,7 @@ async function docOk(id){try{await db(sb.from('vac2_documenti').update({verifica
 async function uniscCat(da,a){if(!confirm(`Spostare i documenti di "${C[da].nome}" in "${C[a].nome}" ed eliminare "${C[da].nome}"?`)){vAnom();return}
   try{await db(sb.from('vac2_documenti').update({categoria_id:a}).eq('categoria_id',da));await db(sb.from('vac2_categorie').delete().eq('id',da),'Categorie unite');
   DATA.documenti.forEach(d=>{if(d.categoria_id===da)d.categoria_id=a});const i=DATA.categorie.findIndex(c=>c.id===da);DATA.categorie.splice(i,1);delete C[da]}catch(e){}vAnom()}
-function contaVerifiche(){document.getElementById('nAnom').textContent=DATA.anomalie.length+multiCat().filter(x=>!verificati.has(x.sid)).length+DATA.categorie.filter(c=>c.nuova&&!c.verificata).length+DATA.documenti.filter(d=>d.incoerente&&!d.verificato).length}
+function contaVerifiche(){document.getElementById('nAnom').textContent=DATA.anomalie.length+multiCat().length+DATA.categorie.filter(c=>c.nuova&&!c.verificata).length+DATA.documenti.filter(d=>d.incoerente&&!d.verificato).length}
 
 
 
@@ -1085,7 +1098,7 @@ function vControlli(){
   archBind();
   cDal.onchange=e=>{c.dal=e.target.value};cAl.onchange=e=>{c.al=e.target.value};
   cGo.onclick=()=>{if(!c.dal||!c.al||c.dal>c.al){alert('Controlla il periodo');return}
-    c.res={dal:c.dal,al:c.al,c1:controlloBancaApp(c.dal,c.al),c2:controlloBancaAdE(c.dal,c.al),multi:multiCat().filter(x=>!verificati.has(x.sid))};vControlli()};
+    c.res={dal:c.dal,al:c.al,c1:controlloBancaApp(c.dal,c.al),c2:controlloBancaAdE(c.dal,c.al),multi:multiCat()};vControlli()};
   cPrint.onclick=()=>window.print();
 }
 
