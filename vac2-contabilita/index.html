@@ -114,7 +114,7 @@ tr.okrow td,tr.okrow:hover td{background:#dff1e5}
 </head>
 <body>
 <header>
-  <div class="top"><div class="logo">B</div><div><h1>Via al Capo 2 – Gestione<span id="presenza" class="pres"></span><span id="verBadge" class="pres" style="background:var(--ok);color:#fff"></span></h1><div class="sub" id="subTop">Contabilità – controllata ogni mese con l'estratto conto Caraglio</div></div><div class="who"><span id="whoName"></span><button class="small" onclick="carica(true)" title="Ricarica i dati dal database">↻ Aggiorna</button><button class="small" onclick="cambiaPw()">Password</button><button class="small" onclick="esci()">Esci</button></div></div>
+  <div class="top"><div class="logo">B</div><div><h1>Via al Capo 2 – Gestione<span id="presenza" class="pres"></span><span id="verBadge" class="pres" style="background:var(--ok);color:#fff"></span></h1><div class="sub" id="subTop">Contabilità – controllata ogni mese con l'estratto conto Caraglio</div></div><div class="who"><span id="whoName"></span><button class="small" onclick="location.reload()" title="Ricarica l'app (ultima versione) e i dati">↻ Aggiorna</button><button class="small" onclick="cambiaPw()">Password</button><button class="small" onclick="esci()">Esci</button></div></div>
   <nav id="nav">
     <a href="#movimenti" data-v="movimenti">Movimenti</a>
     <a href="#nuovo" data-v="nuovo">+ Nuovo documento</a>
@@ -1352,7 +1352,16 @@ async function live(){
       if(LIVE_A&&sg!==LIVE_A&&!dialogoAperto()){await archLista();if(VISTA==='controlli'&&!staScrivendo())vControlli()}LIVE_A=sg}
   }catch(e){console.warn('live',e)}finally{LIVE_BUSY=false}
 }
-setInterval(live,12000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)live()});
+/* nuova versione dell'app: si ricarica da sola appena possibile (senza uscire), oppure compare un avviso */
+const APP_VER='20261201154530';
+async function controllaVersione(){
+  try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});if(!r.ok)return;const m=(await r.text()).match(/const APP_VER='20261201154530']*)'/);if(!m||m[1]===APP_VER)return;
+    if(!staScrivendo()&&!dialogoAperto()&&VISTA!=='nuovo'){location.reload();return}
+    if(!document.getElementById('nuovaVer')){const d=document.createElement('div');d.id='nuovaVer';d.className='banner';d.style.cssText='position:sticky;top:0;z-index:30;background:var(--blue-soft);color:var(--blue);border-color:#c9d9ea';
+      d.innerHTML='<b>È disponibile una nuova versione dell\'app.</b> <button class="small primary" onclick="location.reload()">Ricarica ora</button> <span class="small">(finisci prima ciò che stai scrivendo)</span>';document.querySelector('main').prepend(d)}
+  }catch(e){}}
+setInterval(controllaVersione,45000);
+setInterval(live,12000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){live();controllaVersione()}});
 sb.auth.getSession().then(({data})=>avvio(data.session));
 </script>
 </body>
