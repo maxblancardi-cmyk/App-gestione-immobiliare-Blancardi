@@ -1355,7 +1355,7 @@ async function live(){
 /* nuova versione dell'app: si ricarica da sola appena possibile (senza uscire), oppure compare un avviso */
 const APP_VER='20261201154530';
 async function controllaVersione(){
-  try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});if(!r.ok)return;const m=(await r.text()).match(/const APP_VER='20261201154530']*)'/);if(!m||m[1]===APP_VER)return;
+  try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});if(!r.ok)return;const m=(await r.text()).match(new RegExp('APP_'+'VER=\'([^\']*)\''));if(!m||m[1]===APP_VER)return;
     if(!staScrivendo()&&!dialogoAperto()&&VISTA!=='nuovo'){location.reload();return}
     if(!document.getElementById('nuovaVer')){const d=document.createElement('div');d.id='nuovaVer';d.className='banner';d.style.cssText='position:sticky;top:0;z-index:30;background:var(--blue-soft);color:var(--blue);border-color:#c9d9ea';
       d.innerHTML='<b>È disponibile una nuova versione dell\'app.</b> <button class="small primary" onclick="location.reload()">Ricarica ora</button> <span class="small">(finisci prima ciò che stai scrivendo)</span>';document.querySelector('main').prepend(d)}
