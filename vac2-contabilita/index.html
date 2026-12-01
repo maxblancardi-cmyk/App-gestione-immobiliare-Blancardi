@@ -578,7 +578,7 @@ function multiCat(){
   const m={},cat={};for(const d of DATA.documenti){if(d.verso!=='uscita'||!d.soggetto_id)continue;(cat[d.soggetto_id]=cat[d.soggetto_id]||new Set()).add(d.categoria_id);if(!d.cat_ok)(m[d.soggetto_id]=m[d.soggetto_id]||[]).push(d)}
   return Object.entries(m).filter(([sid])=>cat[sid].size>1).map(([sid,L])=>({sid:+sid,L})).sort((a,b)=>S[a.sid].nome.localeCompare(S[b.sid].nome,'it'));
 }
-const aperti=new Set(),SELF=new Set();
+const aperti=new Set(),SELF=new Set(),ANSEL=new Set();
 /* "Va bene così": vale per le fatture spuntate (o per tutte se nessuna è spuntata); salvato nel database, uguale per tutti */
 function aggMc(sid){const boxes=[...document.querySelectorAll(`.mcSel[data-s="${sid}"]`)];const n=boxes.filter(b=>b.checked).length;
   boxes.forEach(b=>b.closest('tr').classList.toggle('okrow',b.checked));
@@ -609,8 +609,11 @@ function vAnom(){
     <span style="display:flex;gap:8px;align-items:center"><span class="small mute">${x.L.length} fatture ▾</span><input type="checkbox" class="mcAll" data-s="${x.sid}" title="Seleziona o deseleziona tutte le fatture" style="width:18px;height:18px"><button class="small mcOk" data-s="${x.sid}" onclick="event.preventDefault();mcConferma(${x.sid})">Va bene così (tutte)</button></span></summary>
     <table><tbody>${x.L.sort((a,b)=>(a.data_doc||'').localeCompare(b.data_doc||'')).map(d=>`<tr class="${SELF.has(d.id)?'okrow':''}"><td style="width:28px"><input type="checkbox" class="mcSel" data-id="${d.id}" data-s="${x.sid}" ${SELF.has(d.id)?'checked':''} style="width:18px;height:18px"></td><td style="width:100px">${dit(d.data_doc)}</td><td class="small">${esc(d.descrizione||'')}${d.numero_doc?' · n° '+esc(d.numero_doc):''}</td><td class="num" style="width:120px">${eur(d.imponibile+d.iva)}</td><td style="width:260px"><div class="catfix" data-id="${d.id}"></div></td></tr>`).join('')}</tbody></table></details>`}).join('')||'<p class="mute">Nessun fornitore da controllare.</p>'}
   </div>
-  <div class="card"><h2>Righe del vecchio foglio da verificare (${DATA.anomalie.length})</h2><p class="small mute">Emerse durante l'importazione. Le righe sono state importate comunque, con la scelta indicata; puoi aprire il documento e correggerlo.</p>
-  <div class="tblwrap"><table><thead><tr><th>Riga</th><th>Problema</th><th>Documento</th></tr></thead><tbody>${DATA.anomalie.map(a=>{const d=byR[a.riga];return `<tr><td>${a.riga}</td><td>${esc(a.problema)}</td><td>${d?`<a href="#" onclick="dett(${d.id});return false">${esc(S[d.soggetto_id]?.nome||'—')} · ${eur(d.imponibile+d.iva)}</a>`:''}</td></tr>`}).join('')}</tbody></table></div></div>`;
+  <div class="card"><h2>Righe del vecchio foglio da verificare (${DATA.anomalie.length})</h2><div style="margin:6px 0"><label><input type="checkbox" id="anAll"> Seleziona tutte</label> <button class="small" id="anOk" ${ANSEL.size?'':'disabled'}>Segna come risolte${ANSEL.size?' ('+ANSEL.size+')':''}</button> <span class="small mute">Le righe risolte spariscono dalla lista, per tutti.</span></div><p class="small mute">Emerse durante l'importazione. Le righe sono state importate comunque, con la scelta indicata; puoi aprire il documento e correggerlo.</p>
+  <div class="tblwrap"><table><thead><tr><th></th><th>Riga</th><th>Problema</th><th>Documento</th></tr></thead><tbody>${DATA.anomalie.map(a=>{const d=byR[a.riga];return `<tr class="${ANSEL.has(a.id)?'okrow':''}"><td><input type="checkbox" class="anSel" data-id="${a.id}" ${ANSEL.has(a.id)?'checked':''}></td><td>${a.riga}</td><td>${esc(a.problema)}</td><td>${d?`<a href="#" onclick="dett(${d.id});return false">${esc(S[d.soggetto_id]?.nome||'—')} · ${eur(d.imponibile+d.iva)}</a>`:''}</td></tr>`}).join('')}</tbody></table></div></div>`;
+  document.querySelectorAll('.anSel').forEach(c=>c.onchange=()=>{const id=+c.dataset.id;c.checked?ANSEL.add(id):ANSEL.delete(id);vAnom()});
+  {const A=document.getElementById('anAll');if(A){A.checked=DATA.anomalie.length>0&&DATA.anomalie.every(a=>ANSEL.has(a.id));A.onchange=()=>{DATA.anomalie.forEach(a=>A.checked?ANSEL.add(a.id):ANSEL.delete(a.id));vAnom()}}
+  const B=document.getElementById('anOk');if(B)B.onclick=async()=>{const ids=[...ANSEL].filter(i=>DATA.anomalie.some(a=>a.id===i));if(!ids.length)return;try{await db(sb.from('vac2_anomalie').update({risolta:true}).in('id',ids),`${ids.length} righe segnate come risolte (vale per tutti)`);DATA.anomalie=DATA.anomalie.filter(a=>!ids.includes(a.id));ids.forEach(i=>ANSEL.delete(i))}catch(e){}vAnom();contaVerifiche()}}
   document.querySelectorAll('.mcSel').forEach(c=>c.onchange=()=>{const id=+c.dataset.id;c.checked?SELF.add(id):SELF.delete(id);aggMc(+c.dataset.s)});
   document.querySelectorAll('.mcAll').forEach(c=>{const sid=+c.dataset.s;c.onchange=()=>{document.querySelectorAll(`.mcSel[data-s="${sid}"]`).forEach(b=>{b.checked=c.checked;const id=+b.dataset.id;c.checked?SELF.add(id):SELF.delete(id)});aggMc(sid)};aggMc(sid)});
   document.querySelectorAll('.catfix').forEach(el=>{const d=DATA.documenti.find(x=>x.id===+el.dataset.id);
@@ -1353,7 +1356,7 @@ async function live(){
   }catch(e){console.warn('live',e)}finally{LIVE_BUSY=false}
 }
 /* nuova versione dell'app: si ricarica da sola appena possibile (senza uscire), oppure compare un avviso */
-const APP_VER='20261201154530';
+const APP_VER='20261201171500';
 async function controllaVersione(){
   try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});if(!r.ok)return;const m=(await r.text()).match(new RegExp('APP_'+'VER=\'([^\']*)\''));if(!m||m[1]===APP_VER)return;
     if(!staScrivendo()&&!dialogoAperto()&&VISTA!=='nuovo'){location.reload();return}
