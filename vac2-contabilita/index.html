@@ -574,8 +574,9 @@ function vRiep(){
 
 /* ---------- ANOMALIE ---------- */
 function multiCat(){
-  const m={};for(const d of DATA.documenti){if(d.verso!=='uscita'||!d.soggetto_id||d.cat_ok)continue;(m[d.soggetto_id]=m[d.soggetto_id]||[]).push(d)}
-  return Object.entries(m).filter(([,L])=>new Set(L.map(d=>d.categoria_id)).size>1).map(([sid,L])=>({sid:+sid,L})).sort((a,b)=>S[a.sid].nome.localeCompare(S[b.sid].nome,'it'));
+  /* un fornitore è "da controllare" se in tutto ha fatture in più categorie; nell'elenco restano le fatture non ancora confermate */
+  const m={},cat={};for(const d of DATA.documenti){if(d.verso!=='uscita'||!d.soggetto_id)continue;(cat[d.soggetto_id]=cat[d.soggetto_id]||new Set()).add(d.categoria_id);if(!d.cat_ok)(m[d.soggetto_id]=m[d.soggetto_id]||[]).push(d)}
+  return Object.entries(m).filter(([sid])=>cat[sid].size>1).map(([sid,L])=>({sid:+sid,L})).sort((a,b)=>S[a.sid].nome.localeCompare(S[b.sid].nome,'it'));
 }
 const aperti=new Set(),SELF=new Set();
 /* "Va bene così": vale per le fatture spuntate (o per tutte se nessuna è spuntata); salvato nel database, uguale per tutti */
@@ -1331,6 +1332,27 @@ function render(){
 }
 document.querySelectorAll('nav a').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();go(a.dataset.v)}));
 try{window.addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(VIEWS[h]&&h!==VISTA){VISTA=h;render()}})}catch(e){}
+/* ---------- AGGIORNAMENTO LIVE: ogni pochi secondi si rileggono i dati e la vista si aggiorna da sola ---------- */
+let LIVE_SIG='',LIVE_Q='',LIVE_A='',LIVE_BUSY=false;
+const staScrivendo=()=>{const a=document.activeElement;return !!a&&(a.tagName==='TEXTAREA'||a.tagName==='SELECT'||(a.tagName==='INPUT'&&!['checkbox','button','file'].includes(a.type)))};
+const dialogoAperto=()=>[...document.querySelectorAll('dialog')].some(d=>d.open);
+async function live(){
+  if(LIVE_BUSY||document.hidden||!ME.email||dialogoAperto())return;LIVE_BUSY=true;
+  try{
+    const [so,ca,doc,pag,an]=await Promise.all([tutto('vac2_soggetti'),tutto('vac2_categorie'),tutto('vac2_documenti'),tutto('vac2_pagamenti'),tutto('vac2_anomalie')]);
+    const sig=JSON.stringify([so,ca,doc,pag,an]);
+    if(LIVE_SIG&&sig!==LIVE_SIG&&!dialogoAperto()){
+      DATA={soggetti:so,categorie:ca,documenti:doc,pagamenti:pag,anomalie:an.filter(a=>!a.risolta)};reindex();
+      if(VISTA!=='nuovo'&&!staScrivendo())render();else contaVerifiche()}
+    LIVE_SIG=sig;
+    if(VISTA==='quesiti'||document.getElementById('nQues')){const prima=JSON.stringify([QS.lista,QS.risp]);await caricaQuesiti();
+      if(LIVE_Q&&JSON.stringify([QS.lista,QS.risp])!==LIVE_Q&&VISTA==='quesiti'&&!staScrivendo()&&!dialogoAperto())vQuesiti();LIVE_Q=JSON.stringify([QS.lista,QS.risp])}
+    if(VISTA==='controlli'&&!ARCH.leggendo){const st=sb.storage.from(BKT);const r=await Promise.all(['estratti-conto','cassetto-fiscale'].map(d=>st.list(d,{limit:1000})));
+      const sg=JSON.stringify(r.map(x=>(x.data||[]).map(f=>f.name)));
+      if(LIVE_A&&sg!==LIVE_A&&!dialogoAperto()){await archLista();if(VISTA==='controlli'&&!staScrivendo())vControlli()}LIVE_A=sg}
+  }catch(e){console.warn('live',e)}finally{LIVE_BUSY=false}
+}
+setInterval(live,12000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)live()});
 sb.auth.getSession().then(({data})=>avvio(data.session));
 </script>
 </body>
