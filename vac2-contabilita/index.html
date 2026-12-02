@@ -719,7 +719,7 @@ function parseBanca(text,fname){
     const iM=h.map((x,i)=>x.startsWith('DESCRIZIONE MOVIMENTO')?i:-1).filter(i=>i>=0);
     for(const r of rows.slice(1)){if(iN>=0&&String(r[iN]).trim()==='0')continue;const data=dataIt(r[iD]);if(!data||data<'1990')continue;
       let imp=numIt(r[iI]);if(String(r[iS]).trim()==='D'&&imp>0)imp=-imp;if(!imp)continue;
-      const desc=[r[iC],...iM.map(i=>r[i])].map(x=>String(x||'').trim()).filter(Boolean).join(' ');out.push({data,imp:+imp.toFixed(2),desc,file:fname,conto:iR>=0?String(r[iR]||'').trim():''})}
+      const desc=[r[iC],...iM.map(i=>r[i])].map(x=>String(x||'').trim()).filter(Boolean).join(' ');out.push({data,imp:+imp.toFixed(2),desc,file:fname,conto:iR>=0?normConto(r[iR]):''})}
   }else if(ix('DATA')>=0&&ix('DARE')>=0&&ix('AVERE')>=0){
     const iD=ix('DATA'),iDa=ix('DARE'),iAv=ix('AVERE'),iDe=ix('DESCRIZIONE_OPERAZIONE')>=0?ix('DESCRIZIONE_OPERAZIONE'):ix('DESCRIZIONE');
     for(const r of rows.slice(1)){const desc=String(r[iDe]||'').trim();if(/^(saldo|disponibilit)/i.test(desc))continue;const data=dataIt(r[iD]);if(!data)continue;
@@ -727,6 +727,7 @@ function parseBanca(text,fname){
   }else return parseGenerica(rows,fname);
   return out;
 }
+const normConto=c=>String(c||'').replace(/\s+/g,'').replace(/^0+(?=\d)/,'');
 /* lettura flessibile di estratti conto di altre banche: cerca da sé la riga delle colonne (data, importo o dare/avere) e il numero di conto */
 function parseGenerica(rows,fname){
   const nm=s=>String(s||'').trim().toLowerCase();let hi=-1;
@@ -742,6 +743,7 @@ function parseGenerica(rows,fname){
   let conto='';const pre=rows.slice(0,hi).map(r=>r.join(' ')).join(' ');
   let m=pre.match(/(?:IBAN|iban|Iban)\W*([A-Z]{2}\d{2}(?:\s?(?=[A-Z0-9]*\d)[A-Z0-9]{4}){3,7}(?:\s?(?=[A-Z0-9]*\d)[A-Z0-9]{1,3})?)/);if(m)conto=m[1].replace(/\s+/g,'');
   else{m=pre.match(/(?:conto|rapporto|c\/c)\W{0,12}(?:n\W{0,3})?([0-9][0-9.\- ]{4,20}[0-9])/i);if(m)conto=m[1].replace(/\s+/g,'')}
+  let titolare='';for(const r of rows.slice(0,hi)){const k=String(r[0]||'').trim().toLowerCase();if(k==='rapporto'&&r[1])conto=normConto(r[1]);if(k==='denominazione'&&r[1])titolare=String(r[1]).trim()}
   const d2=v=>{v=String(v||'').trim();const q=v.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2})$/);return q?`${q[1]}/${q[2]}/20${q[3]}`:v};
   const out=[];
   for(const r of rows.slice(hi+1)){const data=dataIt(d2(r[iD]));if(!data||data<'1990')continue;
@@ -749,7 +751,7 @@ function parseGenerica(rows,fname){
     imp=+imp.toFixed(2);if(!imp)continue;
     const desc=(iDe.length?iDe.map(i=>String(r[i]||'').trim()).filter(Boolean).join(' '):r.filter((x,i)=>i!==iD&&/[a-z]{3}/i.test(x)).join(' ')).trim();
     if(/^(saldo|disponibilit)/i.test(desc))continue;
-    out.push({data,imp,desc,file:fname,conto:iC>=0?String(r[iC]||'').trim():conto})}
+    out.push({data,imp,desc,file:fname,titolare,conto:iC>=0&&r[iC]?normConto(r[iC]):conto})}
   if(!out.length)throw new Error('nessun movimento riconosciuto (colonne: '+h.join(' | ')+')');
   return out;
 }
@@ -1005,7 +1007,7 @@ const nomeArch=n=>new Date().toISOString().slice(0,10)+'_'+n.normalize('NFD').re
 async function archScarica(path){const {data,error}=await sb.storage.from(BKT).download(path);if(error)throw new Error(path.split('/').pop()+': '+error.message);return new File([data],path.split('/').pop(),{type:data.type})}
 async function archCaricaControlli(){
   caricamento(true);
-  try{const ents=Object.fromEntries(archRighe().map(x=>[x.path,x.ente]));const fb=await Promise.all(ARCH.b.filter(x=>ARCH.sel.has(x.path)&&(!ents[x.path]||ents[x.path]==='Caraglio')).map(x=>archScarica(x.path)));const fc=await Promise.all(ARCH.c.filter(x=>ARCH.sel.has(x.path)).map(x=>archScarica(x.path)));
+  try{const ents=Object.fromEntries(archRighe().map(x=>[x.path,x.ente])),cts=Object.fromEntries(archRighe().map(x=>[x.path,normConto(x.conto)]));const fb=await Promise.all(ARCH.b.filter(x=>ARCH.sel.has(x.path)&&(!ents[x.path]||ents[x.path]==='Caraglio'&&(!cts[x.path]||cts[x.path]==='100000378'))).map(x=>archScarica(x.path)));const fc=await Promise.all(ARCH.c.filter(x=>ARCH.sel.has(x.path)).map(x=>archScarica(x.path)));
     await caricaBanca(fb);await caricaCassetto(fc)}
   catch(e){alert("Errore nel leggere l'archivio: "+e.message)}finally{caricamento(false)}
   vControlli();
@@ -1142,7 +1144,7 @@ async function analizzaFile(f){
   const p=periodoDaNome(f.name);
   try{
     if(/\.(csv|txt)$/.test(n)){const t=await f.text();let b=null;try{b=parseBanca(t,f.name)}catch(e){}
-      if(b&&b.length){const ds=b.map(m=>m.data).sort();const cc={};b.forEach(m=>{if(m.conto)cc[m.conto]=(cc[m.conto]||0)+1});const isCar=/RAPPORTO|DATA OPERAZIONE/i.test(t.split(/\r?\n/)[0])||/^DATA;VALUTA;DARE;AVERE/i.test(t.split(/\r?\n/)[0]);Object.assign(r,{tipo:'estratto-conto',ente:isCar?'Caraglio':'Passadore',conto:Object.entries(cc).sort((x,y)=>y[1]-x[1])[0]?.[0]||'',dal:ds[0],al:ds[ds.length-1],nota:`${b.length} movimenti dal ${dit(ds[0])} al ${dit(ds[ds.length-1])}`})}
+      if(b&&b.length){const ds=b.map(m=>m.data).sort();const cc={};b.forEach(m=>{if(m.conto)cc[m.conto]=(cc[m.conto]||0)+1});const isCar=/(^|\n)ABI;0?8439/.test(t)||/RAPPORTO|DATA OPERAZIONE/i.test(t.split(/\r?\n/)[0])||/^DATA;VALUTA;DARE;AVERE/i.test(t.split(/\r?\n/)[0]);Object.assign(r,{tipo:'estratto-conto',ente:isCar?'Caraglio':'Passadore',conto:Object.entries(cc).sort((x,y)=>y[1]-x[1])[0]?.[0]||'',dal:ds[0],al:ds[ds.length-1],nota:`${b.length} movimenti dal ${dit(ds[0])} al ${dit(ds[ds.length-1])}`})}
       else{let c=[];try{c=parseCsvCassetto(t,f.name)}catch(e){}
         if(c.length){const ric=c.map(x=>x.ricezione).filter(Boolean).sort(),ds=(ric.length?ric:c.map(x=>x.data).filter(Boolean)).sort();Object.assign(r,{tipo:'fatture-ricevute',ente:'AdE',dal:ds[0]||'',al:ds[ds.length-1]||'',nota:`${c.length} fatture, ${ric.length?'ricevute':'emesse'} dal ${dit(ds[0])} al ${dit(ds[ds.length-1])}`})}
         else Object.assign(r,{tipo:'estratto-conto',ente:'Passadore',nota:'formato non riconosciuto: scegli tipo, ente e periodo (i controlli per ora leggono solo gli estratti Caraglio)'})}}
@@ -1309,7 +1311,7 @@ async function leggiEstratti(R){
   const grp={},err=[];
   for(const x of R){try{const f=await archScarica(x.path);const m=parseBanca(await f.text(),x.name);const k=x.ente+'|'+(x.conto||'');(grp[k]=grp[k]||{ente:x.ente,conto:x.conto||'',L:[]}).L.push(m.map(y=>({...y,file:x.name})))}
     catch(e){err.push({nome:x.orig||x.name,ente:x.ente,msg:e.message})}}
-  const mov=[];for(const g of Object.values(grp))for(const m of unisciBanca(g.L))mov.push({...m,ente:g.ente,banca:ENTI_LAB[g.ente]||g.ente,conto:m.conto||g.conto||''});
+  const mov=[];for(const g of Object.values(grp))for(const m of unisciBanca(g.L))mov.push({...m,ente:g.ente,banca:ENTI_LAB[g.ente]||g.ente,conto:normConto(m.conto||g.conto),titolare:m.titolare||''});
   mov.sort((a,b)=>b.data.localeCompare(a.data)||b.imp-a.imp).forEach((m,i)=>m.id=i+1);
   return {mov,err};
 }
@@ -1326,7 +1328,7 @@ function bkFiltra(){
     if(BK.verso==='entrata'&&m.imp<0)return false;if(BK.verso==='uscita'&&m.imp>0)return false;
     if(BK.banca&&m.ente!==BK.banca)return false;if(BK.conto&&(m.conto||'—')!==BK.conto)return false;
     if(BK.dal&&m.data<BK.dal)return false;if(BK.al&&m.data>BK.al)return false;
-    if(P.length){const t=`${m.banca} ${m.conto} ${m.desc} ${m.benef||''} ${dit(m.data)} ${m.data} ${impTxt(m.imp)} ${m.imp.toFixed(2)} ${meseLab(m.data.slice(0,7))}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');if(!P.every(w=>t.includes(w)))return false}
+    if(P.length){const t=`${m.banca} ${m.conto} ${m.titolare||''} ${m.desc} ${m.benef||''} ${dit(m.data)} ${m.data} ${impTxt(m.imp)} ${m.imp.toFixed(2)} ${meseLab(m.data.slice(0,7))}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');if(!P.every(w=>t.includes(w)))return false}
     return true});
 }
 function bkRighe(){
@@ -1334,7 +1336,7 @@ function bkRighe(){
   const MAX=BK.tutti?Infinity:400;const V=L.slice(0,MAX);
   document.getElementById('bkSum').innerHTML=`<b>${L.length}</b> movimenti · entrate <b style="color:var(--ok)">${eur(e)}</b> · uscite <b>${eur(-u)}</b> · saldo <b>${eur(e+u)}</b>${L.length>MAX?` · <a href="#" id="bkTutti">mostra tutti (ora solo i primi ${MAX})</a>`:''}`;
   const t=document.getElementById('bkTutti');if(t)t.onclick=ev=>{ev.preventDefault();BK.tutti=true;bkRighe()};
-  document.getElementById('bkBody').innerHTML=V.map(m=>`<tr><td style="white-space:nowrap">${dit(m.data)}</td><td class="small">${esc(m.banca)}<div class="mute">${esc(m.conto||'')}</div></td><td class="small">${esc(m.benef&&m.benef!==m.desc.slice(0,60)?m.benef:'')}<div class="mute">${esc(m.desc.slice(0,160))}</div></td><td class="num" style="color:var(--ok)">${m.imp>0?'+'+eur(m.imp):''}</td><td class="num">${m.imp<0?eur(-m.imp):''}</td></tr>`).join('')||'<tr><td colspan="5" class="mute">Nessun movimento.</td></tr>';
+  document.getElementById('bkBody').innerHTML=V.map(m=>`<tr><td style="white-space:nowrap">${dit(m.data)}</td><td class="small">${esc(m.banca)}<div class="mute">${esc(m.conto||'')}${m.titolare?' · '+esc(m.titolare):''}</div></td><td class="small">${esc(m.benef&&m.benef!==m.desc.slice(0,60)?m.benef:'')}<div class="mute">${esc(m.desc.slice(0,160))}</div></td><td class="num" style="color:var(--ok)">${m.imp>0?'+'+eur(m.imp):''}</td><td class="num">${m.imp<0?eur(-m.imp):''}</td></tr>`).join('')||'<tr><td colspan="5" class="mute">Nessun movimento.</td></tr>';
   return L;
 }
 function vBanche(){
@@ -1454,7 +1456,7 @@ async function live(){
   }catch(e){console.warn('live',e)}finally{LIVE_BUSY=false}
 }
 /* nuova versione dell'app: si ricarica da sola appena possibile (senza uscire), oppure compare un avviso */
-const APP_VER='20261202141500';
+const APP_VER='20261202152000';
 async function controllaVersione(){
   try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});if(!r.ok)return;const m=(await r.text()).match(new RegExp('APP_'+'VER=\'([^\']*)\''));if(!m||m[1]===APP_VER)return;
     if(!staScrivendo()&&!dialogoAperto()&&VISTA!=='nuovo'){location.reload();return}
