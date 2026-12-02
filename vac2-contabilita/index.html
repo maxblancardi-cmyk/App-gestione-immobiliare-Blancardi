@@ -122,6 +122,7 @@ tr.okrow td,tr.okrow:hover td{background:#dff1e5}
     <a href="#riepilogo" data-v="riepilogo">Riepilogo</a>
     <a href="#anomalie" data-v="anomalie">Da verificare <span class="n" id="nAnom"></span></a>
     <a href="#controlli" data-v="controlli">Controlli</a>
+    <a href="#banche" data-v="banche">Banche</a>
     <a href="#quesiti" data-v="quesiti">Quesiti <span class="n" id="nQues"></span></a>
     <a href="#aiuto" data-v="aiuto">? Aiuto</a>
   </nav>
@@ -135,6 +136,7 @@ tr.okrow td,tr.okrow:hover td{background:#dff1e5}
   <section id="v-riepilogo"></section>
   <section id="v-anomalie"></section>
   <section id="v-controlli"></section>
+  <section id="v-banche"></section>
   <section id="v-quesiti"></section>
   <section id="v-aiuto"></section>
 </main>
@@ -693,7 +695,7 @@ const CTRL={banca:[],cassetto:[],fileB:[],fileC:[],errC:[],dal:'',al:'',res:null
 function numIt(s){if(s==null)return 0;s=String(s).trim().replace(/[\s€"]/g,'');if(!s)return 0;if(s.includes(','))s=s.replace(/\./g,'').replace(',','.');const n=parseFloat(s);return isNaN(n)?0:n}
 function dataIt(s){s=String(s||'').trim();let m=s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/);if(m)return `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[0]:''}
 function csvRows(t){
-  t=t.replace(/^﻿/,'');const first=t.split(/\r?\n/)[0]||'';const sep=(first.match(/;/g)||[]).length>=(first.match(/,/g)||[]).length?';':',';
+  t=t.replace(/^﻿/,'');const ls30=t.split(/\r?\n/).slice(0,30);const first=ls30.reduce((b,l)=>Math.max((l.match(/;/g)||[]).length,(l.match(/\t/g)||[]).length)>Math.max((b.match(/;/g)||[]).length,(b.match(/\t/g)||[]).length)?l:b,ls30[0]||'');const nS=(first.match(/;/g)||[]).length,nT=(first.match(/\t/g)||[]).length,nC=(first.match(/,/g)||[]).length;const sep=nS>=nC&&nS>=nT?';':(nT>nC?'\t':',');
   const out=[];let row=[],cur='',q=false;
   for(let i=0;i<t.length;i++){const c=t[i];
     if(q){if(c==='"'){if(t[i+1]==='"'){cur+='"';i++}else q=false}else cur+=c}
@@ -713,16 +715,42 @@ function parseBanca(text,fname){
   const rows=csvRows(text);if(!rows.length)throw new Error('file vuoto');
   const h=rows[0].map(x=>x.trim().toUpperCase());const ix=n=>h.indexOf(n);const out=[];
   if(ix('DATA OPERAZIONE')>=0&&ix('IMPORTO')>=0){
-    const iN=ix('NUMERO MOVIMENTO'),iD=ix('DATA OPERAZIONE'),iI=ix('IMPORTO'),iS=ix('SEGNO'),iC=ix('DESCRIZIONE CAUSALE');
+    const iR=ix('RAPPORTO'),iN=ix('NUMERO MOVIMENTO'),iD=ix('DATA OPERAZIONE'),iI=ix('IMPORTO'),iS=ix('SEGNO'),iC=ix('DESCRIZIONE CAUSALE');
     const iM=h.map((x,i)=>x.startsWith('DESCRIZIONE MOVIMENTO')?i:-1).filter(i=>i>=0);
     for(const r of rows.slice(1)){if(iN>=0&&String(r[iN]).trim()==='0')continue;const data=dataIt(r[iD]);if(!data||data<'1990')continue;
       let imp=numIt(r[iI]);if(String(r[iS]).trim()==='D'&&imp>0)imp=-imp;if(!imp)continue;
-      const desc=[r[iC],...iM.map(i=>r[i])].map(x=>String(x||'').trim()).filter(Boolean).join(' ');out.push({data,imp:+imp.toFixed(2),desc,file:fname})}
+      const desc=[r[iC],...iM.map(i=>r[i])].map(x=>String(x||'').trim()).filter(Boolean).join(' ');out.push({data,imp:+imp.toFixed(2),desc,file:fname,conto:iR>=0?String(r[iR]||'').trim():''})}
   }else if(ix('DATA')>=0&&ix('DARE')>=0&&ix('AVERE')>=0){
     const iD=ix('DATA'),iDa=ix('DARE'),iAv=ix('AVERE'),iDe=ix('DESCRIZIONE_OPERAZIONE')>=0?ix('DESCRIZIONE_OPERAZIONE'):ix('DESCRIZIONE');
     for(const r of rows.slice(1)){const desc=String(r[iDe]||'').trim();if(/^(saldo|disponibilit)/i.test(desc))continue;const data=dataIt(r[iD]);if(!data)continue;
       const imp=+(numIt(r[iAv])-numIt(r[iDa])).toFixed(2);if(!imp)continue;out.push({data,imp,desc,file:fname})}
-  }else throw new Error('formato non riconosciuto (servono le colonne Data operazione/Importo oppure DATA/DARE/AVERE)');
+  }else return parseGenerica(rows,fname);
+  return out;
+}
+/* lettura flessibile di estratti conto di altre banche: cerca da sé la riga delle colonne (data, importo o dare/avere) e il numero di conto */
+function parseGenerica(rows,fname){
+  const nm=s=>String(s||'').trim().toLowerCase();let hi=-1;
+  for(let i=0;i<Math.min(rows.length,40);i++){const c=rows[i].map(nm);
+    if(c.some(x=>/^data\b|^date\b/.test(x))&&c.some(x=>/^importo|^dare|^avere|addebit|accredit|^entrate|^uscite|^amount|^debit|^credit/.test(x))){hi=i;break}}
+  if(hi<0)throw new Error('formato non riconosciuto: non trovo le colonne data e importo. Prime righe del file: '+rows.slice(0,3).map(r=>r.slice(0,8).join(' | ')).join(' // '));
+  const h=rows[hi].map(nm);
+  if(h.some(x=>/imponibile|partita iva|cedente|fornitore/.test(x)))throw new Error('sembra un elenco fatture, non un estratto conto');
+  const find=(re,no)=>h.findIndex(x=>re.test(x)&&!(no&&no.test(x)));
+  let iD=find(/^data (contabile|operazione|registrazione)/);if(iD<0)iD=find(/^data|^date/,/valuta/);if(iD<0)iD=find(/data/);
+  const iDa=find(/^dare|addebit|^uscite|^debit/),iAv=find(/^avere|accredit|^entrate|^credit/),iI=find(/^importo|^amount|^ammontare/,/divisa|originaria/),iS=find(/^segno/),iC=find(/^(rapporto|iban|conto|n\.? ?conto)/);
+  const iDe=h.map((x,i)=>/descr|causale|operazione$|dettagli|motivo|note/.test(x)&&i!==iD&&!/data|segno|importo|abi|cod/.test(x)?i:-1).filter(i=>i>=0);
+  let conto='';const pre=rows.slice(0,hi).map(r=>r.join(' ')).join(' ');
+  let m=pre.match(/(?:IBAN|iban|Iban)\W*([A-Z]{2}\d{2}(?:\s?(?=[A-Z0-9]*\d)[A-Z0-9]{4}){3,7}(?:\s?(?=[A-Z0-9]*\d)[A-Z0-9]{1,3})?)/);if(m)conto=m[1].replace(/\s+/g,'');
+  else{m=pre.match(/(?:conto|rapporto|c\/c)\W{0,12}(?:n\W{0,3})?([0-9][0-9.\- ]{4,20}[0-9])/i);if(m)conto=m[1].replace(/\s+/g,'')}
+  const d2=v=>{v=String(v||'').trim();const q=v.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2})$/);return q?`${q[1]}/${q[2]}/20${q[3]}`:v};
+  const out=[];
+  for(const r of rows.slice(hi+1)){const data=dataIt(d2(r[iD]));if(!data||data<'1990')continue;
+    let imp;if(iDa>=0||iAv>=0)imp=numIt(r[iAv])-numIt(r[iDa]);else{imp=numIt(r[iI]);if(iS>=0&&/^d/i.test(String(r[iS]).trim())&&imp>0)imp=-imp}
+    imp=+imp.toFixed(2);if(!imp)continue;
+    const desc=(iDe.length?iDe.map(i=>String(r[i]||'').trim()).filter(Boolean).join(' '):r.filter((x,i)=>i!==iD&&/[a-z]{3}/i.test(x)).join(' ')).trim();
+    if(/^(saldo|disponibilit)/i.test(desc))continue;
+    out.push({data,imp,desc,file:fname,conto:iC>=0?String(r[iC]||'').trim():conto})}
+  if(!out.length)throw new Error('nessun movimento riconosciuto (colonne: '+h.join(' | ')+')');
   return out;
 }
 function unisciBanca(lista){
@@ -977,7 +1005,7 @@ const nomeArch=n=>new Date().toISOString().slice(0,10)+'_'+n.normalize('NFD').re
 async function archScarica(path){const {data,error}=await sb.storage.from(BKT).download(path);if(error)throw new Error(path.split('/').pop()+': '+error.message);return new File([data],path.split('/').pop(),{type:data.type})}
 async function archCaricaControlli(){
   caricamento(true);
-  try{const fb=await Promise.all(ARCH.b.filter(x=>ARCH.sel.has(x.path)).map(x=>archScarica(x.path)));const fc=await Promise.all(ARCH.c.filter(x=>ARCH.sel.has(x.path)).map(x=>archScarica(x.path)));
+  try{const ents=Object.fromEntries(archRighe().map(x=>[x.path,x.ente]));const fb=await Promise.all(ARCH.b.filter(x=>ARCH.sel.has(x.path)&&(!ents[x.path]||ents[x.path]==='Caraglio')).map(x=>archScarica(x.path)));const fc=await Promise.all(ARCH.c.filter(x=>ARCH.sel.has(x.path)).map(x=>archScarica(x.path)));
     await caricaBanca(fb);await caricaCassetto(fc)}
   catch(e){alert("Errore nel leggere l'archivio: "+e.message)}finally{caricamento(false)}
   vControlli();
@@ -992,7 +1020,7 @@ function elencoMesi(dal,al){const out=[];let y=+dal.slice(0,4),m=+dal.slice(5,7)
 function unisciIntervalli(R){const L=R.filter(r=>r&&r.dal&&r.al).map(r=>({dal:r.dal,al:r.al})).sort((a,b)=>a.dal.localeCompare(b.dal));const out=[];
   for(const r of L){const u=out[out.length-1];if(u&&r.dal<=piuGiorno(u.al)){if(r.al>u.al)u.al=r.al}else out.push({...r})}return out}
 function meseCoperto(iv,m,dal,al){const a=m+'-01'<dal?dal:m+'-01',b=fineMese(m)>al?al:fineMese(m);return iv.some(r=>r.dal<=a&&r.al>=b)}
-function periodoDaNome(n){const m=String(n).match(/(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})_([A-Za-z]+)_/);return m?{dal:m[1],al:m[2],ente:m[3]}:null}
+function periodoDaNome(n){const m=String(n).match(/(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})_([A-Za-z]+)(?:-[A-Za-z0-9]+)?_/);return m?{dal:m[1],al:m[2],ente:m[3]}:null}
 
 /* registro dei mesi verificati */
 let VER=[];
@@ -1108,13 +1136,13 @@ function vControlli(){
 
 /* maschera di acquisizione: tipo, ente, periodo, nome standard */
 const TIPI_FILE={'estratto-conto':'Estratto conto','fatture-ricevute':'Fatture ricevute (Agenzia Entrate)'};
-const ENTI=['Caraglio','Passadore','AdE'];const ENTI_LAB={Caraglio:'Banca di Caraglio',Passadore:'Banca Passadore',AdE:'Agenzia delle Entrate'};
+const ENTI=['Caraglio','Passadore','Altra','AdE'];const ENTI_LAB={Caraglio:'Banca di Caraglio',Passadore:'Banca Passadore',Altra:'Altra banca',AdE:'Agenzia delle Entrate'};
 async function analizzaFile(f){
   const n=f.name.toLowerCase(),ext=(n.match(/\.([a-z0-9]+)$/)||[])[1]||'dat';const r={file:f,ext,tipo:'',ente:'',dal:'',al:'',nota:''};
   const p=periodoDaNome(f.name);
   try{
     if(/\.(csv|txt)$/.test(n)){const t=await f.text();let b=null;try{b=parseBanca(t,f.name)}catch(e){}
-      if(b&&b.length){const ds=b.map(m=>m.data).sort();Object.assign(r,{tipo:'estratto-conto',ente:'Caraglio',dal:ds[0],al:ds[ds.length-1],nota:`${b.length} movimenti dal ${dit(ds[0])} al ${dit(ds[ds.length-1])}`})}
+      if(b&&b.length){const ds=b.map(m=>m.data).sort();const cc={};b.forEach(m=>{if(m.conto)cc[m.conto]=(cc[m.conto]||0)+1});const isCar=/RAPPORTO|DATA OPERAZIONE/i.test(t.split(/\r?\n/)[0])||/^DATA;VALUTA;DARE;AVERE/i.test(t.split(/\r?\n/)[0]);Object.assign(r,{tipo:'estratto-conto',ente:isCar?'Caraglio':'Passadore',conto:Object.entries(cc).sort((x,y)=>y[1]-x[1])[0]?.[0]||'',dal:ds[0],al:ds[ds.length-1],nota:`${b.length} movimenti dal ${dit(ds[0])} al ${dit(ds[ds.length-1])}`})}
       else{let c=[];try{c=parseCsvCassetto(t,f.name)}catch(e){}
         if(c.length){const ric=c.map(x=>x.ricezione).filter(Boolean).sort(),ds=(ric.length?ric:c.map(x=>x.data).filter(Boolean)).sort();Object.assign(r,{tipo:'fatture-ricevute',ente:'AdE',dal:ds[0]||'',al:ds[ds.length-1]||'',nota:`${c.length} fatture, ${ric.length?'ricevute':'emesse'} dal ${dit(ds[0])} al ${dit(ds[ds.length-1])}`})}
         else Object.assign(r,{tipo:'estratto-conto',ente:'Passadore',nota:'formato non riconosciuto: scegli tipo, ente e periodo (i controlli per ora leggono solo gli estratti Caraglio)'})}}
@@ -1128,7 +1156,7 @@ async function analizzaFile(f){
 }
 async function hashFile(f){const b=await crypto.subtle.digest('SHA-256',await f.arrayBuffer());return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 /* doppioni: file identico già in archivio (stesso contenuto) o stesso periodo */
-const nomeStd=r=>`${r.dal||'0000-00-00'}_${r.al||'0000-00-00'}_${r.ente||'Altro'}_${r.tipo||'file'}.${r.ext}`;
+const nomeStd=r=>`${r.dal||'0000-00-00'}_${r.al||'0000-00-00'}_${r.ente||'Altro'}${r.conto?'-'+String(r.conto).replace(/[^A-Za-z0-9]/g,'').slice(-10):''}_${r.tipo||'file'}.${r.ext}`;
 /* ---------- ARCHIVIO v2: registro (vac2_archivio), tabella con filtro, niente doppioni, stampa/esporta ---------- */
 ARCH.reg=[];ARCH.filtro='';
 const TIPO_LAB={'estratto-conto':'Estratto conto','fatture-ricevute':'Agenzia Entrate'};
@@ -1140,13 +1168,13 @@ async function archSana(){/* registro allineato all'archivio: tolgo le righe sen
   const conReg=new Set(ARCH.reg.map(r=>r.path));
   for(const x of [...ARCH.b,...ARCH.c]){if(conReg.has(x.path))continue;
     try{const f=await archScarica(x.path);const a=await analizzaFile(f);const p=periodoDaNome(x.name)||{};
-      const row={path:x.path,nome_originale:null,tipo:x.path.startsWith('estratti-conto/')?'estratto-conto':'fatture-ricevute',ente:p.ente||a.ente||'Altro',dal:p.dal||a.dal||null,al:p.al||a.al||null,hash:a.hash,contenuto:a.nota,dimensione:f.size,caricato_il:x.created_at};
+      const row={path:x.path,nome_originale:null,tipo:x.path.startsWith('estratti-conto/')?'estratto-conto':'fatture-ricevute',ente:p.ente||a.ente||'Altro',conto:a.conto||null,dal:p.dal||a.dal||null,al:p.al||a.al||null,hash:a.hash,contenuto:a.nota,dimensione:f.size,caricato_il:x.created_at};
       const {error}=await sb.from('vac2_archivio').insert(row);if(!error)ARCH.reg.push(row)}catch(e){console.warn('registro',x.path,e)}}
 }
 function archRighe(){
   const reg=Object.fromEntries(ARCH.reg.map(r=>[r.path,r]));
   return [...ARCH.b,...ARCH.c].map(x=>{const r=reg[x.path]||{};const p=periodoDaNome(x.name)||{};
-    return {path:x.path,name:x.name,tipo:r.tipo||(x.path.startsWith('estratti-conto/')?'estratto-conto':'fatture-ricevute'),ente:r.ente||p.ente||'',dal:r.dal||p.dal||'',al:r.al||p.al||'',orig:r.nome_originale||'',contenuto:r.contenuto||'',chi:r.caricato_da||'',quando:(r.caricato_il||x.created_at||'').slice(0,10),size:(x.metadata&&x.metadata.size)||r.dimensione}})
+    return {path:x.path,name:x.name,conto:r.conto||'',tipo:r.tipo||(x.path.startsWith('estratti-conto/')?'estratto-conto':'fatture-ricevute'),ente:r.ente||p.ente||'',dal:r.dal||p.dal||'',al:r.al||p.al||'',orig:r.nome_originale||'',contenuto:r.contenuto||'',chi:r.caricato_da||'',quando:(r.caricato_il||x.created_at||'').slice(0,10),size:(x.metadata&&x.metadata.size)||r.dimensione}})
    .sort((a,b)=>a.tipo.localeCompare(b.tipo)||(a.dal||'').localeCompare(b.dal||''));
 }
 function archTabella(){
@@ -1155,8 +1183,8 @@ function archTabella(){
   return `<div class="row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 8px">
     <div class="seg" id="aSeg"><button type="button" data-f="" class="${!ARCH.filtro?'on':''}">Tutti (${T.length})</button><button type="button" data-f="estratto-conto" class="${ARCH.filtro==='estratto-conto'?'on':''}">Estratti conto (${nB})</button><button type="button" data-f="fatture-ricevute" class="${ARCH.filtro==='fatture-ricevute'?'on':''}">Agenzia Entrate (${nC})</button></div>
     <span style="flex:1"></span><button class="small" id="aPrint">Stampa elenco</button><button class="small" id="aCsv">Esporta per Excel</button></div>${vuotoB}
-  <div class="tblwrap" style="max-height:340px"><table class="atab"><thead><tr><th style="width:28px"><input type="checkbox" id="aAll" title="Seleziona tutti"></th><th>Tipo</th><th>Ente</th><th>Dal</th><th>Al</th><th>Contenuto</th><th>File originale</th><th>Caricato</th><th></th></tr></thead><tbody>
-  ${L.map(x=>`<tr><td><input type="checkbox" class="aSel" data-p="${esc(x.path)}" ${ARCH.sel.has(x.path)?'checked':''}></td><td>${TIPO_LAB[x.tipo]}</td><td>${esc(ENTI_LAB[x.ente]||x.ente)}</td><td>${dit(x.dal)}</td><td>${dit(x.al)}</td><td class="mute">${esc(x.contenuto)}</td><td class="mute" title="${esc('Nome in archivio: '+x.name)}">${esc(x.orig||'—')}</td><td class="mute">${dit(x.quando)}${x.chi?' · '+esc(x.chi.split('@')[0]):''}</td><td style="white-space:nowrap"><button class="small aDl" data-p="${esc(x.path)}" title="Scarica">⤓</button> <button class="small aRm" data-p="${esc(x.path)}" title="Elimina il file" style="background:#c62828;border-color:#c62828;color:#fff;font-weight:700">✕</button></td></tr>`).join('')||'<tr><td colspan="9" class="mute">Nessun file.</td></tr>'}
+  <div class="tblwrap" style="max-height:340px"><table class="atab"><thead><tr><th style="width:28px"><input type="checkbox" id="aAll" title="Seleziona tutti"></th><th>Tipo</th><th>Ente</th><th>Conto</th><th>Dal</th><th>Al</th><th>Contenuto</th><th>File originale</th><th>Caricato</th><th></th></tr></thead><tbody>
+  ${L.map(x=>`<tr><td><input type="checkbox" class="aSel" data-p="${esc(x.path)}" ${ARCH.sel.has(x.path)?'checked':''}></td><td>${TIPO_LAB[x.tipo]}</td><td>${esc(ENTI_LAB[x.ente]||x.ente)}</td><td class="mute">${esc(x.conto||'—')}</td><td>${dit(x.dal)}</td><td>${dit(x.al)}</td><td class="mute">${esc(x.contenuto)}</td><td class="mute" title="${esc('Nome in archivio: '+x.name)}">${esc(x.orig||'—')}</td><td class="mute">${dit(x.quando)}${x.chi?' · '+esc(x.chi.split('@')[0]):''}</td><td style="white-space:nowrap"><button class="small aEd" data-p="${esc(x.path)}" title="Indica il numero di conto">✎</button> <button class="small aDl" data-p="${esc(x.path)}" title="Scarica">⤓</button> <button class="small aRm" data-p="${esc(x.path)}" title="Elimina il file" style="background:#c62828;border-color:#c62828;color:#fff;font-weight:700">✕</button></td></tr>`).join('')||'<tr><td colspan="10" class="mute">Nessun file.</td></tr>'}
   </tbody></table></div>`;
 }
 function archHtml(){
@@ -1171,6 +1199,7 @@ function archBind(){
   document.querySelectorAll('.aSel').forEach(x=>x.onchange=()=>{x.checked?ARCH.sel.add(x.dataset.p):ARCH.sel.delete(x.dataset.p)});
   const all=document.getElementById('aAll');if(all){const vis=[...document.querySelectorAll('.aSel')];all.checked=vis.length&&vis.every(x=>x.checked);all.onchange=()=>vis.forEach(x=>{x.checked=all.checked;all.checked?ARCH.sel.add(x.dataset.p):ARCH.sel.delete(x.dataset.p)})}
   document.querySelectorAll('.aDl').forEach(x=>x.onclick=()=>archApri(x.dataset.p));
+  document.querySelectorAll('.aEd').forEach(x=>x.onclick=()=>archConto(x.dataset.p));
   document.querySelectorAll('.aRm').forEach(x=>x.onclick=()=>archElimina(x.dataset.p));
   document.querySelectorAll('#aSeg button').forEach(b=>b.onclick=()=>{ARCH.filtro=b.dataset.f;vControlli()});
   aLoad.onclick=archCaricaControlli;aPrint.onclick=archStampa;aCsv.onclick=archEsporta;
@@ -1180,9 +1209,8 @@ async function archContenuto(){
   const sel=archRighe().filter(x=>ARCH.sel.has(x.path)&&(!ARCH.filtro||x.tipo===ARCH.filtro));
   if(!sel.length){alert('Spunta almeno un file.');return null}
   caricamento(true);try{
-    const fb=await Promise.all(sel.filter(x=>x.tipo==='estratto-conto').map(x=>archScarica(x.path)));const fc=await Promise.all(sel.filter(x=>x.tipo==='fatture-ricevute').map(x=>archScarica(x.path)));
-    const L=[];for(const f of fb){try{L.push(parseBanca(await f.text(),f.name))}catch(e){}}
-    const mov=L.length?unisciBanca(L):[];const fat=fc.length?(await leggiCassetto(fc)).fatture.sort((a,b)=>(a.data||'').localeCompare(b.data||'')):[];
+    const fc=await Promise.all(sel.filter(x=>x.tipo==='fatture-ricevute').map(x=>archScarica(x.path)));
+    const mov=(await leggiEstratti(sel.filter(x=>x.tipo==='estratto-conto'))).mov;const fat=fc.length?(await leggiCassetto(fc)).fatture.sort((a,b)=>(a.data||'').localeCompare(b.data||'')):[];
     return {sel,mov,fat}}finally{caricamento(false)}
 }
 const nomeFile=n=>{const r=archRighe().find(x=>x.name===n||x.path.endsWith('/'+n));return r?(r.orig||r.name):n};
@@ -1226,9 +1254,10 @@ function apriMascheraAcq(L){return new Promise(ok=>{
     <div class="acqnome"><span class="mute small">File ${i+1}</span> <b>${esc(r.file.name)}</b></div>
     <div class="small mute" style="margin:2px 0 8px">Contenuto letto: ${esc(r.nota||'—')}</div>
     ${r.dup?`<div class="acqmsg">Non verrà importato: ${esc(r.dup)}.</div>`:`<div class="acqcampi"><label>Tipo<select class="qT">${opt(TIPI_FILE,r.tipo)}</select></label><label>Ente<select class="qE">${opt(ENTI_LAB,r.ente)}</select></label><label>Dal<input type="date" class="qD" value="${r.dal}"></label><label>Al<input type="date" class="qA" value="${r.al}"></label></div>
+    <label style="margin-top:8px">Numero conto / IBAN (facoltativo, per gli estratti conto)<input class="qC" value="${esc(r.conto||'')}" placeholder="es. 100000378"></label>
     <div class="small" style="margin-top:8px">Sarà salvato come: <b class="qN"></b></div><div class="acqmsg qSt" style="display:none"></div>`}</div>`).join('')}</div>
   <div class="err" id="qErr"></div><div class="actions"><button type="button" id="qNo">${L.every(r=>r.dup)?'Chiudi':'Annulla'}</button>${L.every(r=>r.dup)?'':`<button class="primary" type="button" id="qOk">Salva ${L.filter(r=>!r.dup).length} file</button>`}</div></form>`;
-  const sync=()=>d.querySelectorAll('.acq[data-i]').forEach(el=>{const r=L[+el.dataset.i];if(r.dup)return;r.tipo=el.querySelector('.qT').value;r.ente=el.querySelector('.qE').value;r.dal=el.querySelector('.qD').value;r.al=el.querySelector('.qA').value;
+  const sync=()=>d.querySelectorAll('.acq[data-i]').forEach(el=>{const r=L[+el.dataset.i];if(r.dup)return;r.tipo=el.querySelector('.qT').value;r.ente=el.querySelector('.qE').value;r.dal=el.querySelector('.qD').value;r.al=el.querySelector('.qA').value;r.conto=el.querySelector('.qC').value.trim();
     el.querySelector('.qN').textContent=nomeStd(r);const sp=stessoPeriodo(r)||L.find(x=>x!==r&&!x.dup&&x.tipo===r.tipo&&x.ente===r.ente&&x.dal===r.dal&&x.al===r.al)?.file.name;r.sp=sp||'';const m=el.querySelector('.qSt');
     m.style.display=sp?'block':'none';m.textContent=sp?`Esiste già un file con lo stesso tipo, ente e periodo («${sp}»): se è un periodo diverso correggi le date, se è lo stesso documento annulla.`:''});
   d.querySelectorAll('select,input').forEach(x=>{x.onchange=sync;x.oninput=sync});sync();
@@ -1245,7 +1274,7 @@ async function archiviaFile(files){
   L=await apriMascheraAcq(L);if(!L||!L.length)return;
   caricamento(true);const ok=[],ko=[];
   try{for(const r of L){const dir=r.tipo==='estratto-conto'?'estratti-conto':'cassetto-fiscale';const path=dir+'/'+nomeStd(r);
-      const reg={path,nome_originale:r.file.name,tipo:r.tipo,ente:r.ente,dal:r.dal,al:r.al,hash:r.hash,contenuto:r.nota||null,dimensione:r.file.size,caricato_da:ME.email};
+      const reg={path,nome_originale:r.file.name,tipo:r.tipo,ente:r.ente,conto:r.conto||null,dal:r.dal,al:r.al,hash:r.hash,contenuto:r.nota||null,dimensione:r.file.size,caricato_da:ME.email};
       const ins=await sb.from('vac2_archivio').insert(reg);
       if(ins.error){ko.push(`${r.file.name}: ${/duplicate|unique/i.test(ins.error.message)?'documento già presente nell\'archivio':ins.error.message}`);continue}
       const res=await sb.storage.from(BKT).upload(path,r.file,{upsert:false,contentType:r.file.type||'application/octet-stream'});
@@ -1255,6 +1284,8 @@ async function archiviaFile(files){
   if(ko.length)alert('Non importati:\n'+ko.join('\n'));
   if(ok.length){toast(`${ok.length} file salvati nell'archivio`);if(VISTA!=='controlli')go('controlli');await archCaricaControlli()}else vControlli();
 }
+async function archConto(path){const r=archRighe().find(x=>x.path===path);const v=prompt('Numero di conto o IBAN di questo estratto (serve per distinguere più conti della stessa banca):',r?.conto||'');if(v===null)return;
+  try{await db(sb.from('vac2_archivio').update({conto:v.trim()||null}).eq('path',path),'Conto salvato');await archRegistro();BK.letto=false;vControlli()}catch(e){}}
 async function archElimina(path){if(!confirm(`Eliminare dall'archivio il file\n${path.split('/').pop()}?`))return;const {error}=await sb.storage.from(BKT).remove([path]);if(error){alert('Non eliminato: '+error.message);return}
   await sb.from('vac2_archivio').delete().eq('path',path);ARCH.sel.delete(path);await archLista();await archRegistro();vControlli()}
 
@@ -1270,6 +1301,73 @@ document.addEventListener('keydown',e=>{
   if(typeof f.onsubmit==='function'){e.preventDefault();const b=f.querySelector('button.primary');if(b&&!b.disabled)f.onsubmit({preventDefault(){}})}
 },true);
 
+
+/* ---------- BANCHE: tutti i movimenti degli estratti conto in archivio (più banche e conti), con ricerca e filtri ---------- */
+const BK={mov:[],err:[],files:0,letto:false,leggendo:false,q:'',verso:'',banca:'',conto:'',dal:'',al:'',tutti:false};
+/* legge gli estratti conto indicati; i doppioni tra file si tolgono solo dentro la stessa banca e lo stesso conto */
+async function leggiEstratti(R){
+  const grp={},err=[];
+  for(const x of R){try{const f=await archScarica(x.path);const m=parseBanca(await f.text(),x.name);const k=x.ente+'|'+(x.conto||'');(grp[k]=grp[k]||{ente:x.ente,conto:x.conto||'',L:[]}).L.push(m.map(y=>({...y,file:x.name})))}
+    catch(e){err.push({nome:x.orig||x.name,ente:x.ente,msg:e.message})}}
+  const mov=[];for(const g of Object.values(grp))for(const m of unisciBanca(g.L))mov.push({...m,ente:g.ente,banca:ENTI_LAB[g.ente]||g.ente,conto:m.conto||g.conto||''});
+  mov.sort((a,b)=>b.data.localeCompare(a.data)||b.imp-a.imp).forEach((m,i)=>m.id=i+1);
+  return {mov,err};
+}
+async function bkCarica(){
+  if(BK.leggendo)return;BK.leggendo=true;caricamento(true);
+  try{await archLista();await archRegistro();const R=archRighe().filter(x=>x.tipo==='estratto-conto');const r=await leggiEstratti(R);BK.mov=r.mov;BK.err=r.err;BK.files=R.length-r.err.length;BK.letto=true}
+  catch(e){alert('Errore nella lettura degli estratti conto: '+(e.message||e))}finally{BK.leggendo=false;caricamento(false)}
+  if(VISTA==='banche')vBanche();
+}
+const impTxt=v=>Math.abs(v).toFixed(2).replace('.',',');
+function bkFiltra(){
+  const P=BK.q.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').split(/\s+/).filter(Boolean);
+  return BK.mov.filter(m=>{
+    if(BK.verso==='entrata'&&m.imp<0)return false;if(BK.verso==='uscita'&&m.imp>0)return false;
+    if(BK.banca&&m.ente!==BK.banca)return false;if(BK.conto&&(m.conto||'—')!==BK.conto)return false;
+    if(BK.dal&&m.data<BK.dal)return false;if(BK.al&&m.data>BK.al)return false;
+    if(P.length){const t=`${m.banca} ${m.conto} ${m.desc} ${m.benef||''} ${dit(m.data)} ${m.data} ${impTxt(m.imp)} ${m.imp.toFixed(2)} ${meseLab(m.data.slice(0,7))}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');if(!P.every(w=>t.includes(w)))return false}
+    return true});
+}
+function bkRighe(){
+  const L=bkFiltra();let e=0,u=0;L.forEach(m=>m.imp>0?e+=m.imp:u+=m.imp);
+  const MAX=BK.tutti?Infinity:400;const V=L.slice(0,MAX);
+  document.getElementById('bkSum').innerHTML=`<b>${L.length}</b> movimenti · entrate <b style="color:var(--ok)">${eur(e)}</b> · uscite <b>${eur(-u)}</b> · saldo <b>${eur(e+u)}</b>${L.length>MAX?` · <a href="#" id="bkTutti">mostra tutti (ora solo i primi ${MAX})</a>`:''}`;
+  const t=document.getElementById('bkTutti');if(t)t.onclick=ev=>{ev.preventDefault();BK.tutti=true;bkRighe()};
+  document.getElementById('bkBody').innerHTML=V.map(m=>`<tr><td style="white-space:nowrap">${dit(m.data)}</td><td class="small">${esc(m.banca)}<div class="mute">${esc(m.conto||'')}</div></td><td class="small">${esc(m.benef&&m.benef!==m.desc.slice(0,60)?m.benef:'')}<div class="mute">${esc(m.desc.slice(0,160))}</div></td><td class="num" style="color:var(--ok)">${m.imp>0?'+'+eur(m.imp):''}</td><td class="num">${m.imp<0?eur(-m.imp):''}</td></tr>`).join('')||'<tr><td colspan="5" class="mute">Nessun movimento.</td></tr>';
+  return L;
+}
+function vBanche(){
+  const el=document.getElementById('v-banche');
+  if(!BK.letto){el.innerHTML='<div class="card mute">Lettura degli estratti conto in archivio…</div>';bkCarica();return}
+  const enti=[...new Set(BK.mov.map(m=>m.ente))],conti=[...new Set(BK.mov.filter(m=>!BK.banca||m.ente===BK.banca).map(m=>m.banca+'|'+(m.conto||'—')))].sort();
+  const errH=BK.err.length?`<details class="small" style="margin-bottom:10px"><summary style="color:var(--accent);cursor:pointer">${BK.err.length} file non letti (clicca per il motivo)</summary>${BK.err.map(e=>`<div style="margin:4px 0"><b>${esc(e.nome)}</b> (${esc(ENTI_LAB[e.ente]||e.ente)}): ${esc(e.msg)}</div>`).join('')}</details>`:'';
+  el.innerHTML=`<div class="card"><h2>Banche · movimenti degli estratti conto</h2>
+  <p class="small mute" style="margin-top:-6px">Tutti gli estratti conto in archivio (Controlli → Archivio file), di tutte le banche e i conti. Cerca per testo, banca, numero conto, mese, importo. Il numero di conto si indica nell'archivio con ✎.</p>${errH}
+  <div class="filters">
+   <div class="rel" style="flex:1;min-width:200px;display:flex"><input id="bq" placeholder="Cerca: banca, conto, descrizione, importo, mese…" style="flex:1;padding-right:34px" value="${esc(BK.q)}"><button type="button" id="bqx" title="Cancella ricerca" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:none;font-size:18px;line-height:1;padding:4px 8px;color:var(--mute);display:${BK.q?'block':'none'}">×</button></div>
+   <div class="seg" id="bvseg"><button type="button" data-v="">Tutti</button><button type="button" data-v="uscita">Uscite</button><button type="button" data-v="entrata">Entrate</button></div>
+   <div id="bb"></div><div id="bc"></div>
+   <label style="flex-direction:row;align-items:center;gap:6px">Dal<input type="date" id="bdal" value="${BK.dal}"></label><label style="flex-direction:row;align-items:center;gap:6px">Al<input type="date" id="bal" value="${BK.al}"></label>
+   <button type="button" class="reset" id="breset">× Azzera Filtri</button><button type="button" class="small" id="bcsv">Esporta per Excel</button><button type="button" class="small" id="brel" title="Rilegge i file dell'archivio">↻</button></div>
+  <div id="bkSum" class="small" style="margin-bottom:8px"></div>
+  <div class="tblwrap"><table><thead><tr><th>Data</th><th>Banca / conto</th><th>Descrizione</th><th class="num">Entrate</th><th class="num">Uscite</th></tr></thead><tbody id="bkBody"></tbody></table></div>
+  <p class="small mute" style="margin-top:8px">${BK.files} estratti letti · ${BK.mov.length} movimenti${BK.mov.length?` dal ${dit(BK.mov[BK.mov.length-1].data)} al ${dit(BK.mov[0].data)}`:''}</p></div>`;
+  document.querySelectorAll('#bvseg button').forEach(b=>{b.classList.toggle('on',b.dataset.v===BK.verso);b.onclick=()=>{BK.verso=b.dataset.v;document.querySelectorAll('#bvseg button').forEach(x=>x.classList.toggle('on',x===b));bkRighe()}});
+  dropdown(document.getElementById('bb'),{options:[{v:'',l:'Tutte le banche'},...enti.map(x=>({v:x,l:ENTI_LAB[x]||x}))],value:BK.banca,onChange:v=>{BK.banca=v;BK.conto='';vBanche()}});
+  dropdown(document.getElementById('bc'),{options:[{v:'',l:'Tutti i conti'},...conti.map(x=>({v:x.split('|')[1],l:x.replace('|',' · ')}))],value:BK.conto,search:true,onChange:v=>{BK.conto=v;bkRighe()}});
+  const q=document.getElementById('bq'),qx=document.getElementById('bqx');
+  q.oninput=e=>{BK.q=e.target.value;qx.style.display=BK.q?'block':'none';BK.tutti=false;bkRighe()};
+  q.onkeydown=e=>{if(e.key==='Escape'){BK.q='';q.value='';qx.style.display='none';bkRighe()}};
+  qx.onclick=()=>{BK.q='';q.value='';qx.style.display='none';q.focus();bkRighe()};
+  document.getElementById('bdal').onchange=e=>{BK.dal=e.target.value;BK.tutti=false;bkRighe()};document.getElementById('bal').onchange=e=>{BK.al=e.target.value;BK.tutti=false;bkRighe()};
+  document.getElementById('breset').onclick=()=>{Object.assign(BK,{q:'',verso:'',banca:'',conto:'',dal:'',al:'',tutti:false});vBanche()};
+  document.getElementById('brel').onclick=()=>{BK.letto=false;vBanche()};
+  document.getElementById('bcsv').onclick=()=>{const L=bkFiltra();if(!L.length){alert('Nessun movimento da esportare.');return}const qq=v=>`"${String(v??'').replace(/"/g,'""')}"`;
+    const R=[['Data','Banca','Conto','Entrate','Uscite','Beneficiario','Descrizione'],...L.map(m=>[dit(m.data),m.banca,m.conto,m.imp>0?impTxt(m.imp):'',m.imp<0?impTxt(m.imp):'',m.benef||'',m.desc])];
+    const blob=new Blob(['﻿'+R.map(r=>r.map(qq).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='VAC2_movimenti_banche_'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);toast(L.length+' movimenti esportati')};
+  bkRighe();
+}
 
 /* ---------- QUESITI: domande e risposte tra Max, Aris e Caterina ---------- */
 let QS={lista:[],risp:[],letto:false,filtro:'aperto',nuovoDoc:null};
@@ -1323,7 +1421,7 @@ function vQuesiti(){
 }
 
 /* ---------- ROUTER (funziona anche senza #indirizzo, es. anteprime e allegati) ---------- */
-const VIEWS={movimenti:vMovimenti,nuovo:vNuovo,scadenzario:vScad,riepilogo:vRiep,anomalie:vAnom,controlli:vControlli,quesiti:vQuesiti,aiuto:vAiuto};
+const VIEWS={movimenti:vMovimenti,nuovo:vNuovo,scadenzario:vScad,riepilogo:vRiep,anomalie:vAnom,controlli:vControlli,banche:vBanche,quesiti:vQuesiti,aiuto:vAiuto};
 let VISTA='movimenti';
 try{const h=(location.hash||'').slice(1);if(VIEWS[h])VISTA=h}catch(e){}
 function go(v){if(!VIEWS[v])v='movimenti';VISTA=v;try{history.replaceState(null,'','#'+v)}catch(e){}render();try{window.scrollTo(0,0)}catch(e){}}
@@ -1356,7 +1454,7 @@ async function live(){
   }catch(e){console.warn('live',e)}finally{LIVE_BUSY=false}
 }
 /* nuova versione dell'app: si ricarica da sola appena possibile (senza uscire), oppure compare un avviso */
-const APP_VER='20261201171500';
+const APP_VER='20261202141500';
 async function controllaVersione(){
   try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});if(!r.ok)return;const m=(await r.text()).match(new RegExp('APP_'+'VER=\'([^\']*)\''));if(!m||m[1]===APP_VER)return;
     if(!staScrivendo()&&!dialogoAperto()&&VISTA!=='nuovo'){location.reload();return}
